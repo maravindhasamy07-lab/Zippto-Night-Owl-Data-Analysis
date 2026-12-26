@@ -1,0 +1,4 @@
+duckdb
+pandas
+plotly
+streamlit>=1.50

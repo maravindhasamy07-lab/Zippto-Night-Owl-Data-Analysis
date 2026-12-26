@@ -1,0 +1,49 @@
+q,question,answer,query
+1,Delivered orders after cleaning (16 weeks),delivered_orders=316981,SELECT count(*) AS delivered_orders FROM orders_clean;
+2,Net GMV by city since launch (INR),"rnk=1, city=Bengaluru, net_gmv=32123771.74; rnk=2, city=Mumbai, net_gmv=29164027.49; rnk=3, city=Gurugram, net_gmv=17017372.66; rnk=4, city=Hyderabad, net_gmv=16815852.52","SELECT rank() OVER (ORDER BY sum(gmv-refund_gmv) DESC) AS rnk, city,
+       round(sum(gmv-refund_gmv),2) AS net_gmv
+FROM orders_clean WHERE since_launch GROUP BY city ORDER BY rnk;"
+3,Night share of orders since launch,night_share_pct=16.89,"SELECT round(100.0*count(*) FILTER (daypart='night')/count(*),2) AS night_share_pct
+FROM orders_clean WHERE since_launch;"
+4,AOV since launch (INR),"daypart=night, aov=475.08; daypart=day, aov=575.3","SELECT daypart, round(avg(gmv),2) AS aov
+FROM orders_clean WHERE since_launch GROUP BY daypart ORDER BY daypart DESC;"
+5,On-time % since launch,"daypart=night, on_time_pct=80.31; daypart=day, on_time_pct=66.58","SELECT daypart, round(100.0*avg((delivered_minutes <= promised_minutes)::INT),2) AS on_time_pct
+FROM orders_clean WHERE since_launch GROUP BY daypart ORDER BY daypart DESC;"
+6,Contribution margin per order since launch (INR),"daypart=night, cm_per_order=-21.52; daypart=day, cm_per_order=97.17","WITH o AS (
+  SELECT daypart, count(*) n, sum(net_revenue - rider_cost - packaging_cost) AS cm_before_store
+  FROM orders_clean WHERE since_launch GROUP BY daypart)
+SELECT daypart,
+       round((cm_before_store - CASE WHEN daypart='night'
+              THEN (SELECT sum(store_cost) FROM store_nights) ELSE 0 END)/n, 2) AS cm_per_order
+FROM o ORDER BY daypart DESC;"
+7,City with most negative CM per night order,"city=Hyderabad, cm_per_night_order=-52.14; city=Gurugram, cm_per_night_order=-50.65; city=Mumbai, cm_per_night_order=-9.41; city=Bengaluru, cm_per_night_order=-1.77","WITH o AS (
+  SELECT city, count(*) n, sum(net_revenue - rider_cost - packaging_cost) AS cm
+  FROM orders_clean WHERE since_launch AND daypart='night' GROUP BY city),
+s AS (SELECT city, sum(store_cost) AS store_cost FROM store_nights GROUP BY city)
+SELECT city, round((cm-store_cost)/n,2) AS cm_per_night_order
+FROM o JOIN s USING (city) ORDER BY cm_per_night_order;"
+8,Night repeat rate,"night_customers=8968, repeaters=7687, night_repeat_pct=85.72","WITH c AS (
+  SELECT customer_id, count(*) n FROM orders_clean
+  WHERE since_launch AND daypart='night' GROUP BY 1)
+SELECT count(*) AS night_customers, count(*) FILTER (n>=2) AS repeaters,
+       round(100.0*count(*) FILTER (n>=2)/count(*),2) AS night_repeat_pct
+FROM c;"
+9,Refund rate since launch,"daypart=night, refund_rate_pct=2.72; daypart=day, refund_rate_pct=1.81","SELECT daypart, round(100.0*sum(refund_gmv)/sum(gmv),2) AS refund_rate_pct
+FROM orders_clean WHERE since_launch GROUP BY daypart ORDER BY daypart DESC;"
+10,Duplicate rows removed,"duplicate_rows_removed=3702, of_which_order_rows=3579, of_which_refund_rows=123","SELECT count(*) - count(DISTINCT order_id) AS duplicate_rows_removed,
+       count(*) FILTER (status<>'REFUNDED')
+         - count(DISTINCT order_id) FILTER (status<>'REFUNDED') AS of_which_order_rows,
+       count(*) FILTER (status='REFUNDED')
+         - count(DISTINCT order_id) FILTER (status='REFUNDED') AS of_which_refund_rows
+FROM raw_orders;"
+11,Raw rows stamped in UTC,utc_rows=102224,"SELECT count(*) AS utc_rows FROM raw_orders WHERE ends_with(created_at,'Z');"
+12,"Night orders per assigned user, and lift","experiment_group=control, users=20902, orders=13589, night_orders_per_user=0.6501, lift_pct=0.0; experiment_group=free_delivery, users=21098, orders=15754, night_orders_per_user=0.7467, lift_pct=14.85","WITH users AS (SELECT experiment_group, count(*) users FROM assignment GROUP BY 1),
+ord AS (
+  SELECT a.experiment_group, count(*) orders
+  FROM orders_clean o JOIN assignment a USING (customer_id)
+  WHERE o.since_launch AND o.daypart='night' GROUP BY 1),
+g AS (SELECT experiment_group, users, orders, orders::DOUBLE/users AS per_user
+      FROM users JOIN ord USING (experiment_group))
+SELECT experiment_group, users, orders, round(per_user,4) AS night_orders_per_user,
+       round(100*(per_user/(SELECT per_user FROM g WHERE experiment_group='control')-1),2) AS lift_pct
+FROM g ORDER BY experiment_group;"
